@@ -2391,7 +2391,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.74</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.75</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -2482,13 +2482,15 @@
               <button data-vm="grid" aria-label="Vista de cuadrícula"><span data-ic="grid"></span></button>
             </div>
             </div>
-            <div class="toolbar-stars" id="starFilterRow" role="group" aria-label="Filtrar por estrellas">
+            <div class="toolbar-stars" id="starFilterRow" role="group" aria-label="Filtrar canciones">
               <button data-sf="all" class="on" aria-pressed="true">Todas</button>
               <button data-sf="1" aria-pressed="false"><span data-ic="star"></span>1</button>
               <button data-sf="2" aria-pressed="false"><span data-ic="star"></span>2</button>
               <button data-sf="3" aria-pressed="false"><span data-ic="star"></span>3</button>
               <button data-sf="any" aria-pressed="false">Con estrellas</button>
               <button data-sf="none" aria-pressed="false">Sin estrellas</button>
+              <button data-sf="like" aria-pressed="false"><span data-ic="heart"></span>Me gusta</button>
+              <button data-sf="dislike" aria-pressed="false"><span data-ic="heartSlash"></span>No me gusta</button>
             </div>
             <div class="toolbar-actions">
             <button class="btn btn-ghost shuffle-all" id="btnShuffleAll"><span data-ic="shuffle"></span>Todo en aleatorio</button>
@@ -2893,7 +2895,7 @@
       view: 'songs',           // songs | artists | playlists | duplicates
       detail: null,            // {type:'artist'|'playlist', key}
       search: '',
-      starFilter: 'all',       // v4.47: filtro por estrellas de la vista Canciones ('all'|'1'|'2'|'3'|'any'|'none'); vive solo en la sesión, como la búsqueda
+      starFilter: 'all',       // v4.47: filtro de la vista Canciones ('all'|'1'|'2'|'3'|'any'|'none'; v4.75 suma 'like'|'dislike'); vive solo en la sesión, como la búsqueda
       sort: 'recent',
       viewMode: 'list',
       // Reproducción
@@ -3341,6 +3343,14 @@
     function matchesStars(t){
       const f = state.starFilter;
       if(!f || f === 'all') return true;
+      /* v4.75 · La misma fila filtra también por «Me gusta» /
+         «No me gusta»: Sando buscó esos apartados entre los
+         filtros de Canciones y no estaban («no veo los apartados
+         me gusta y no me gusta», con captura de la barra). La
+         calificación vive en t.rating ('like'|'dislike'|null),
+         el mismo campo que pinta el corazón de cada fila. */
+      if(f === 'like') return t.rating === 'like';
+      if(f === 'dislike') return t.rating === 'dislike';
       const s = trackStars(t);
       if(f === 'any') return s > 0;
       if(f === 'none') return s === 0;
@@ -3350,6 +3360,8 @@
       const f = state.starFilter;
       if(f === 'any') return 'con estrellas';
       if(f === 'none') return 'sin estrellas';
+      if(f === 'like') return 'con «Me gusta»';
+      if(f === 'dislike') return 'con «No me gusta»';
       return 'con ' + f + (f === '1' ? ' estrella' : ' estrellas');
     }
     function starCountHTML(n){
@@ -4894,7 +4906,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.74';
+    const APP_VERSION = '4.75';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
