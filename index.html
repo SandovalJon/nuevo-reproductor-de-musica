@@ -2391,7 +2391,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.75</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.76</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -2896,6 +2896,7 @@
       detail: null,            // {type:'artist'|'playlist', key}
       search: '',
       starFilter: 'all',       // v4.47: filtro de la vista Canciones ('all'|'1'|'2'|'3'|'any'|'none'; v4.75 suma 'like'|'dislike'); vive solo en la sesión, como la búsqueda
+      dislikeException: false, // v4.76: true solo mientras suena una cola nacida en el filtro «No me gusta» (excepción de reproducción pedida por Sando); cualquier otro playContext la apaga
       sort: 'recent',
       viewMode: 'list',
       // Reproducción
@@ -4906,7 +4907,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.75';
+    const APP_VERSION = '4.76';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -4979,10 +4980,31 @@
         }, 600);
       }));
     }
+    /* v4.76 · ¿Está el filtro «No me gusta» activo en la vista
+       Canciones? Es la condición de la excepción de reproducción:
+       Sando pidió («excepción de reproducción cuando este en no
+       me gusta», con captura de sus 181 canciones filtradas) que
+       estando en ese apartado las canciones SÍ suenen — para
+       revisarlas antes de borrarlas, por ejemplo — aunque la
+       regla general las deje fuera de toda rotación. */
+    function dislikeFilterActive(){
+      return state.view === 'songs' && !state.detail && state.starFilter === 'dislike';
+    }
     function playContext(ids, startId, opts){
       opts = opts || {};
       state.baseQueue = ids.slice();
-      const play = playable(ids);
+      /* v4.76 · Con la excepción (opts.allowDisliked, que solo
+         pasan la lista de Canciones con el filtro «No me gusta»
+         activo y su «Todo en aleatorio»), la cola conserva las
+         canciones con «No me gusta» y la bandera
+         state.dislikeException hace que Siguiente/Anterior, el
+         avance automático y «A continuación» las traten como
+         canciones normales MIENTRAS dure esta cola. Cualquier
+         otro playContext la apaga: fuera de ese apartado, la
+         regla de siempre sigue intacta. */
+      const allowDis = !!opts.allowDisliked;
+      state.dislikeException = allowDis;
+      const play = allowDis ? ids.filter(id => getTrack(id)) : playable(ids);
       const useShuffle = opts.shuffle !== undefined ? opts.shuffle : state.shuffle;
       // Un modo pedido explícitamente («Todo en aleatorio», el «Aleatorio» de un
       // detalle o «Reproducir» en orden) se queda como el estado de aleatorio de
@@ -4990,7 +5012,7 @@
       // permanece activado mientras la reproducción siga mezclada.
       if(opts.shuffle !== undefined) state.shuffle = useShuffle;
       let queue;
-      if(startId && isDisliked(getTrack(startId))){
+      if(!allowDis && startId && isDisliked(getTrack(startId))){
         queue = [startId].concat(play.filter(id => id !== startId));
       } else if(useShuffle && play.length){
         if(startId && play.includes(startId)){
@@ -5055,7 +5077,7 @@
         const i = (((from + dir * step) % n) + n) % n;
         if(i === from) break;
         const t = getTrack(state.queue[i]);
-        if(t && !isDisliked(t)) return i;
+        if(t && (!isDisliked(t) || state.dislikeException)) return i;
       }
       return -1;
     }
@@ -5381,12 +5403,12 @@
       // Respeta «Repetir: esta canción» no cambia la cola; buscamos la siguiente reproducible
       for(let i = state.qIndex + 1; i < state.queue.length; i++){
         const t = getTrack(state.queue[i]);
-        if(t && !isDisliked(t)) return t;
+        if(t && (!isDisliked(t) || state.dislikeException)) return t;
       }
       if(state.repeat === 1){
         for(let i = 0; i <= state.qIndex && i < state.queue.length; i++){
           const t = getTrack(state.queue[i]);
-          if(t && !isDisliked(t)) return t;
+          if(t && (!isDisliked(t) || state.dislikeException)) return t;
         }
       }
       return null;
@@ -5413,7 +5435,7 @@
       const out = [];
       for(let i = state.qIndex + 1; i < state.queue.length && out.length < limit; i++){
         const t = getTrack(state.queue[i]);
-        if(t && !isDisliked(t)) out.push(t);
+        if(t && (!isDisliked(t) || state.dislikeException)) out.push(t);
       }
       return out;
     }
@@ -5631,7 +5653,7 @@
       updateStageNext();
       const box = $('#queueList');
       if(!box) return;
-      const upcoming = state.queue.slice(state.qIndex + 1).filter(id => { const t = getTrack(id); return t && !isDisliked(t); });
+      const upcoming = state.queue.slice(state.qIndex + 1).filter(id => { const t = getTrack(id); return t && (!isDisliked(t) || state.dislikeException); });
       if(!upcoming.length){ box.innerHTML = '<div class="q-empty">Nada en la fila. Usa el menú ⋯ de una canción para ponerla «después» o agregarla a la cola.</div>'; observeCovers(); return; }
       box.innerHTML = upcoming.map(id => {
         const t = getTrack(id);
@@ -5997,7 +6019,7 @@
         closeSheet();
         if(act === 'play'){
           const ctx = viewContextIds.length ? viewContextIds : Array.from(state.tracks.keys());
-          playContext(ctx, id, { label:'' });
+          playContext(ctx, id, { label:'', allowDisliked: dislikeFilterActive() });
         }
         else if(act === 'next') playNext(id);
         else if(act === 'queue') addToQueue(id);
@@ -6278,7 +6300,7 @@
       if(song){
         const snap = coverSnapshot(song.querySelector('.cover'));
         const ctx = viewContextIds.length ? viewContextIds : Array.from(state.tracks.keys());
-        playContext(ctx, song.dataset.song, { label:'' });
+        playContext(ctx, song.dataset.song, { label:'', allowDisliked: dislikeFilterActive() });
         flyCoverToPlayer(snap);
       }
     });
@@ -6412,16 +6434,23 @@
        contexto) y el aviso final nombra el filtro aplicado. */
     $('#btnShuffleAll').addEventListener('click', ()=>{
       const starActive = state.starFilter && state.starFilter !== 'all' && state.view === 'songs' && !state.detail;
+      /* v4.76 · Con el filtro «No me gusta» activo vale la
+         excepción de reproducción: la mezcla SÍ las incluye
+         (es el apartado para revisarlas), sin el aviso de
+         bloqueo que sigue aplicando a cualquier otro filtro
+         cuyas canciones sean todas «No me gusta» (p. ej. una
+         búsqueda dentro de otro filtro). */
+      const allowDis = starActive && state.starFilter === 'dislike';
       let ids;
       if(starActive){
         ids = Array.from(state.tracks.values()).filter(t => matchesSearch(t) && matchesStars(t)).map(t => t.id);
         if(!ids.length){ toast('No hay canciones ' + starFilterWhat() + ' para mezclar. Quita el filtro para mezclar toda tu biblioteca.'); return; }
-        if(!playable(ids).length){ toast('Las canciones ' + starFilterWhat() + ' tienen «No me gusta» y no entran en la mezcla.'); return; }
+        if(!allowDis && !playable(ids).length){ toast('Las canciones ' + starFilterWhat() + ' tienen «No me gusta» y no entran en la mezcla.'); return; }
       } else {
         ids = Array.from(state.tracks.keys());
         if(!playable(ids).length){ toast('Agrega música primero y luego mezclamos todo.'); return; }
       }
-      playContext(ids, null, { shuffle:true });
+      playContext(ids, null, { shuffle:true, allowDisliked: allowDis });
       toast(starActive ? 'Todo en aleatorio · solo canciones ' + starFilterWhat() : 'Todo en aleatorio');
     });
     /* v4.3 · «Aleatorio sin calificar»: arranque aleatorio filtrado — la
