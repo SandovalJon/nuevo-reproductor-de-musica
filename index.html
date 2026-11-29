@@ -717,13 +717,32 @@
       @media (min-width:960px){
         .np-in{ max-width:1180px; padding-left:44px; padding-right:44px; }
         .np-body{
-          flex:1; min-height:0; display:grid; align-items:center;
+          flex:1; min-height:0; display:grid; align-items:stretch;
           grid-template-columns:minmax(0, 5fr) minmax(0, 6fr); gap:60px;
         }
-        .np-col-cover{ display:flex; justify-content:center; min-width:0; min-height:0; }
+        .np-col-cover{ display:flex; justify-content:center; min-width:0; min-height:0; align-self:center; }
         .np-col-cover .np-cover-wrap{ padding:0; }
         .np-col-cover .np-cover{ width:min(35vw, 450px); }
         .np-col-main{ min-width:0; min-height:0; max-height:100%; overflow-y:auto; padding:8px 6px 8px 0; scrollbar-width:thin; }
+        /* v4.73 · Los controles ya no se mueven con el título.
+           Antes la columna principal se centraba como bloque
+           (align-items:center): si el título pasaba de 1 a 4
+           líneas, el bloque entero se recolocaba y el botón
+           «Siguiente» saltaba ~72px (medido en la reproducción:
+           65,1% del alto con título de 1 línea, 72,3% con el de
+           4) — imposible pulsarlo varias veces en el mismo punto,
+           como reportó Sando con su captura. Ahora la columna
+           ocupa todo el alto, es flex vertical y el bloque del
+           título absorbe el espacio sobrante (flex:1, texto
+           pegado abajo): título, calificación, barra y controles
+           forman un grupo anclado al fondo cuya posición no
+           depende de cuántas líneas tenga el título. El disco
+           sigue centrado (align-self:center en su columna). Si
+           un contenido extremo excede el alto, la columna rueda
+           como antes. En el teléfono no aplica: ahí la columna
+           ya nacía anclada al fondo de la vista. */
+        .np-col-main{ display:flex; flex-direction:column; }
+        .np-col-main .np-title{ flex:1 1 auto; min-height:0; display:flex; flex-direction:column; justify-content:flex-end; }
         .np-col-main .np-title{ text-align:left; margin-top:0; }
         .np-col-main .np-title h2{ font-size:42px; }
         .np-col-main .np-title p{ font-size:19px; }
@@ -2365,7 +2384,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.72</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.73</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -4868,7 +4887,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.72';
+    const APP_VERSION = '4.73';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
