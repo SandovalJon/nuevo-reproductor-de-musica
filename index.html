@@ -2391,7 +2391,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.76</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.77</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -3899,16 +3899,48 @@
       }
       return false;
     }
-    function dupBaseTitle(title){
+    function dupBaseTitle(title, artistKey){
       let s = fpNorm(title);
       // Lo que va entre paréntesis o corchetes SOLO se quita cuando
       // es el calificativo: «(Visualizer)», «[Video Oficial]», «(HD)».
       // Lo demás —«(Parte 1)», «(Parte 2)»— se conserva y separa grupo.
       s = s.replace(/\(([^)]*)\)/g, (m, inner) => isDupQualifierSegment(inner) ? ' ' : m)
            .replace(/\[([^\]]*)\]/g, (m, inner) => isDupQualifierSegment(inner) ? ' ' : m);
-      // Colaboración al final: «feat. X», «ft. X», «featuring X» no
-      // cambia la canción, solo el título con que se guardó.
-      s = s.replace(/\b(feat|ft|featuring)\b.*$/, ' ');
+      /* v4.77 · El corte de la colaboración («feat. X») solo vale
+         en el segmento de la CANCION. Hasta la v4.76 cortaba desde
+         el primer «ft» del título entero, y en los títulos estilo
+         YouTube —«ARTISTA ft. COLAB - Canción»— ese «ft» va en el
+         segmento del artista, ANTES del nombre de la canción: el
+         corte dejaba como «título base» solo «duki» y TODAS las
+         canciones de Duki con «ft.» caían en un solo grupo de
+         Duplicadas (Sando, con captura: «de estos solo 2 son
+         duplicados» — «One Million Dollar Baby» y «Entre Cuatro
+         Paredes» no son «Sin Culpa»). Ahora: si el primer segmento
+         (antes del primer « - ») es el artista —con o sin su
+         «ft.»—, ese segmento sobra (la clave ya lleva el artista
+         por separado) y el corte se aplica al resto; si no se
+         reconoce como el artista, el primer segmento se protege
+         y el corte solo vale tras el primer separador; sin
+         separador, el corte de siempre («Canción feat. X»). */
+      const sepRe = /\s+[-–—|]\s+/;
+      const cutFeat = str => str.replace(/\b(feat|ft|featuring)\b.*$/, ' ');
+      const firstSep = s.search(sepRe);
+      let rest = null;
+      if(firstSep >= 0 && artistKey){
+        const seg1 = s.slice(0, firstSep);
+        const seg1Clean = cutFeat(seg1).replace(/[\s\-–—|:·•]+$/, '').trim();
+        if(seg1Clean && seg1Clean === artistKey) rest = s.slice(firstSep).replace(/^[\s\-–—|]+/, '');
+      }
+      if(rest !== null){
+        s = cutFeat(rest);
+      } else if(firstSep >= 0){
+        const head = s.slice(0, firstSep);
+        const tail = s.slice(firstSep);
+        const m = tail.search(/\b(feat|ft|featuring)\b/);
+        s = m >= 0 ? head + tail.slice(0, m) : s;
+      } else {
+        s = cutFeat(s);
+      }
       // Calificativos sueltos al final, tras separador o pegados,
       // en bucle: «video oficial hd» pierde dos capas.
       let prev = null;
@@ -3943,7 +3975,8 @@
       return s || fpNorm(artist);
     }
     function dupKey(t){
-      return dupArtistKey(t.artist) + '|' + dupBaseTitle(t.title);
+      const ak = dupArtistKey(t.artist);
+      return ak + '|' + dupBaseTitle(t.title, ak);
     }
     function duplicateGroups(){
       const map = new Map();
@@ -4907,7 +4940,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.76';
+    const APP_VERSION = '4.77';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
