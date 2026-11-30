@@ -2391,7 +2391,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.77</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.78</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -3878,10 +3878,20 @@
        Video Oficial» y «Canción [Lyric Video]» caen en el mismo
        grupo, y cada fila sigue mostrando el título/archivo real
        de su versión para distinguirlas al escuchar. */
+    /* v4.78 · «og version», «original version» y «version original»
+       entran en los calificativos: son marcas de VERSIÓN, no parte
+       del nombre de la canción. Sin ellas, «Antes de Perderte
+       (OG VERSION)» conservaba el segmento (la regla v4.25 solo
+       quita paréntesis calificativos) y no se agrupaba con
+       «Antes de Perderte (Video Oficial)» — Sando lo encontró a
+       mano en Canciones: «encontre este y no esta en duplicados».
+       «(Parte 1)»/«(Parte 2)» siguen fuera a propósito: son
+       secciones distintas, no versiones. */
     const DUP_QUALS = ['official music video', 'video musical oficial',
       'official lyric video', 'lyric video', 'video con letra', 'video de letras',
       'official audio', 'audio oficial', 'official video', 'video oficial',
       'music video', 'video musical', 'official mv', 'visualizer', 'visualizador',
+      'og version', 'original version', 'version original',
       'remastered', 'remasterizado', 'remaster', 'lyrics', 'letra', 'en vivo',
       'official', 'oficial', 'audio', 'video', 'live', 'mv', 'hd', '4k', 'hq'];
     /* v4.25 · Un segmento entre paréntesis/corchetes SOLO se quita
@@ -4940,7 +4950,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.77';
+    const APP_VERSION = '4.78';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
