@@ -2391,7 +2391,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.78</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.79</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -2461,7 +2461,7 @@
            antes de la v4.57). -->
       <nav class="tabs" id="tabs" aria-label="Vistas de la biblioteca">
         <button class="tab on" data-view="songs">Canciones</button>
-        <button class="tab" data-view="artists">Artistas</button>
+        <button class="tab" data-view="folders">Carpetas</button>
         <button class="tab" data-view="playlists">Playlists</button>
         <button class="tab" data-view="duplicates">Duplicadas</button>
       </nav>
@@ -2892,8 +2892,8 @@
       tracks: new Map(),       // id -> meta
       playlists: [],           // {id,name,trackIds,createdAt}
       coverUrls: new Map(),    // id -> objectURL de la portada incrustada
-      view: 'songs',           // songs | artists | playlists | duplicates
-      detail: null,            // {type:'artist'|'playlist', key}
+      view: 'songs',           // songs | folders | playlists | duplicates
+      detail: null,            // {type:'folder'|'playlist', key}
       search: '',
       starFilter: 'all',       // v4.47: filtro de la vista Canciones ('all'|'1'|'2'|'3'|'any'|'none'; v4.75 suma 'like'|'dislike'); vive solo en la sesión, como la búsqueda
       dislikeException: false, // v4.76: true solo mientras suena una cola nacida en el filtro «No me gusta» (excepción de reproducción pedida por Sando); cualquier otro playContext la apaga
@@ -3139,16 +3139,38 @@
     /* ================= Importar música ================= */
     const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|opus|wav|flac|webm)$/i;
     function isAudioFile(f){ return (f.type && f.type.indexOf('audio/') === 0) || AUDIO_EXT.test(f.name); }
-    async function importFiles(fileList){
+    async function importFiles(fileList, pathOf){
       const files = Array.from(fileList || []).filter(isAudioFile);
       if(!files.length){ toast('No encontré archivos de audio ahí.'); return; }
-      let added = 0, skipped = 0;
+      let added = 0, skipped = 0, relocated = 0;
       const newIds = []; // v4.36: ids de las canciones que nacen en ESTA importación (para el informe de heredadas)
-      const existing = new Set(Array.from(state.tracks.values()).map(t => t.fileName + '|' + t.size));
+      /* v4.79 · El índice de existentes guarda las FICHAS (puede
+         haber varias con el mismo nombre y tamaño: las copias de
+         «Quedarme con las 2»), porque la importación ahora también
+         rellena la carpeta de las que ya estaban sin ella. La ruta
+         de cada archivo llega del arrastre (pathOf) o de
+         webkitRelativePath (selector de carpeta). */
+      const existingByKey = new Map();
+      Array.from(state.tracks.values()).forEach(t => {
+        const k = t.fileName + '|' + t.size;
+        if(!existingByKey.has(k)) existingByKey.set(k, []);
+        existingByKey.get(k).push(t);
+      });
+      const relOf = f => (pathOf ? (pathOf(f) || '') : '') || f.webkitRelativePath || '';
       for(let i = 0; i < files.length; i++){
         const f = files[i];
         toast('Agregando tu música… ' + (i+1) + ' de ' + files.length, 1200);
-        if(existing.has(f.name + '|' + f.size)){ skipped++; continue; }
+        const key = f.name + '|' + f.size;
+        if(existingByKey.has(key)){
+          skipped++;
+          const fo = folderNameOf(relOf(f));
+          if(fo){
+            for(const et of existingByKey.get(key)){
+              if(!trackFolder(et)){ et.folder = fo; try{ await dbPut('tracks', et); }catch(e){} relocated++; }
+            }
+          }
+          continue;
+        }
         try{
           const meta = await readID3(f);
           const fb = fromFilename(f.name);
@@ -3163,6 +3185,7 @@
             hasCover: !!meta.cover,
             c1: null, c2: null,
             fileName: f.name, size: f.size,
+            folder: folderNameOf(relOf(f)),
             addedAt: Date.now() + i
           };
           if(meta.cover){
@@ -3175,7 +3198,8 @@
           await dbPut('files', f, t.id);
           await dbPut('tracks', t);
           state.tracks.set(t.id, t);
-          existing.add(f.name + '|' + f.size);
+          if(!existingByKey.has(key)) existingByKey.set(key, []);
+          existingByKey.get(key).push(t);
           newIds.push(t.id);
           added++;
         }catch(e){ skipped++; }
@@ -3232,9 +3256,12 @@
         syncApplyCollect = null;
       }
       render();
-      if(added && skipped) toast('Se agregaron ' + added + ' canciones · ' + skipped + ' omitidas (repetidas o con error).', 3600);
-      else if(added) toast(added === 1 ? 'Se agregó 1 canción a tu biblioteca.' : 'Se agregaron ' + added + ' canciones a tu biblioteca.', 3200);
-      else toast('Esas canciones ya estaban en tu biblioteca.');
+      let addMsg, addDur = 3200;
+      if(added && skipped){ addMsg = 'Se agregaron ' + added + ' canciones · ' + skipped + ' omitidas (repetidas o con error).'; addDur = 3600; }
+      else if(added) addMsg = added === 1 ? 'Se agregó 1 canción a tu biblioteca.' : 'Se agregaron ' + added + ' canciones a tu biblioteca.';
+      else addMsg = 'Esas canciones ya estaban en tu biblioteca.';
+      if(relocated){ addMsg += ' ' + (relocated === 1 ? '1 quedó ubicada en su carpeta.' : relocated + ' quedaron ubicadas en su carpeta.'); addDur = 4200; }
+      toast(addMsg, addDur);
       // v4.36: si alguna canción nueva llegó calificada desde el
       // mapa, se muestra el informe con su desglose por vía y el
       // botón para quitar solo esas heredadas.
@@ -3483,7 +3510,7 @@
     /* Movimiento direccional v2.1: recuerda la última vista/detalle para
        saber si la navegación avanza (entra desde la derecha), vuelve
        (desde la izquierda) o es la misma pantalla (fundido vertical). */
-    const VIEW_ORDER = ['songs', 'artists', 'playlists', 'duplicates'];
+    const VIEW_ORDER = ['songs', 'folders', 'playlists', 'duplicates'];
     let lastNav = null;
     function navDirection(){
       const cur = { view: state.view, detail: state.detail ? state.detail.type + ':' + state.detail.key : null };
@@ -3587,7 +3614,7 @@
       renderedOnce = true;
       if(state.detail) renderDetail();
       else if(state.view === 'songs') renderSongs();
-      else if(state.view === 'artists') renderArtists();
+      else if(state.view === 'folders') renderFolders();
       else if(state.view === 'playlists') renderPlaylists();
       else if(state.view === 'duplicates') renderDuplicates();
       if(dir || firstRender) applyCascade();
@@ -3695,7 +3722,9 @@
          reproducidas (recentTracks por lastPlayedAt).
          v4.71 · A su «pon recientes arriba de favoritas», el
          carril «Recientes» abre el inicio y «Favoritas» va
-         debajo. groupByArtist sigue vivo para la vista Artistas. */
+         debajo. groupByArtist sigue vivo para la vista Artistas.
+         v4.79 · Esa vista se retira: la pestaña pasa a «Carpetas»
+         y groupByArtist y la separación de la v4.66 se van con ella. */
       const recents = recentTracks();
       if(recents.length){
         h += '<div class="home-sec"><div class="home-sec-head"><h3>Recientes</h3></div><div class="rail" id="recRail">' +
@@ -3733,62 +3762,58 @@
       });
       return map;
     }
-    /* v4.66 · Artistas individuales, pedido de Sando con captura de
-       su vista Artistas: «cuando quiero ver los artistas, solo
-       quiero ver una fufu, un tygas, etc. no midel x tygas, etc.»
-       Hasta la v4.65 la vista agrupaba por el texto completo del
-       campo artista, así que cada colaboración («midel, Tygas»,
-       «Tygas, Arse, R.J.Ä, Elixir») era una fila aparte con 1
-       canción. Ahora el campo se separa en nombres individuales
-       (por comas, punto y coma, «&», « x » y los «feat.»/«ft.»), y
-       cada canción cuenta en la ficha de CADA artista que la
-       firma: la vista Artistas, el carril «Tus artistas» del inicio
-       y la ficha del artista usan esta misma agrupación. La
-       agrupación compara sin mayúsculas ni espacios dobles y
-       muestra la primera grafía vista; un nombre repetido dentro
-       del mismo campo («Lautaro Lopez, …, Lautaro Lopez») cuenta
-       una sola vez. SOLO cambia cómo se agrupa para VER: el campo
-       artista guardado, la huella de sincronización, Duplicadas y
-       las calificaciones no se tocan. */
-    function splitArtists(t){
-      const raw = (t && t.artist ? String(t.artist) : '').trim();
-      if(!raw) return ['Artista desconocido'];
-      const parts = raw.replace(/\b(feat|ft|featuring)\b\.?/gi, ',').split(/[,;&]|\s+x\s+/i);
-      const seen = new Set(); const out = [];
-      parts.forEach(p => {
-        const name = p.replace(/\s+/g, ' ').trim();
-        if(!name) return;
-        const k = name.toLowerCase();
-        if(seen.has(k)) return;
-        seen.add(k); out.push(name);
-      });
-      return out.length ? out : ['Artista desconocido'];
+    /* v4.79 · La pestaña «Artistas» pasa a ser «Carpetas», a
+       petición de Sando («cambia el apartado artistas por
+       carpetas»): su música vive organizada en carpetas —la de
+       Duki, la de Dj Danger…— y la vista de artistas se llenaba
+       de colaboradores de una sola canción. Cada canción guarda
+       ahora de qué carpeta salió al importarse (el nombre de la
+       carpeta que la contiene; campo local «folder»): por el
+       selector de carpeta sale de webkitRelativePath y al
+       arrastrar, de la ruta del arrastre; los archivos sueltos
+       quedan sin carpeta y se juntan en «Sin carpeta». La carpeta
+       NO entra en la huella de sincronización ni se sube: es
+       organización de este dispositivo, como «lastPlayedAt».
+       Las canciones importadas antes de esta versión no traen
+       carpeta: al volver a importar su carpeta, la importación
+       les rellena la que les falta sin duplicarlas ni tocar
+       calificaciones. Con la vista se retiran la separación de
+       colaboradores de la v4.66 (splitArtists y compañía), que
+       solo servían a esa vista y a su ficha; el campo artista
+       guardado nunca se tocó y Duplicadas sigue con su clave. */
+    function folderNameOf(rel){
+      if(!rel) return '';
+      const parts = String(rel).replace(/\\/g, '/').split('/').filter(Boolean);
+      parts.pop();
+      return parts.length ? parts[parts.length - 1] : '';
     }
-    function artistKey(name){ return String(name || '').replace(/\s+/g, ' ').trim().toLowerCase(); }
-    function groupByArtist(){
+    function trackFolder(t){ return (t && t.folder) ? String(t.folder) : ''; }
+    function groupByFolder(){
       const map = new Map();
       Array.from(state.tracks.values()).forEach(t => {
-        splitArtists(t).forEach(name => {
-          const k = artistKey(name);
-          if(!map.has(k)) map.set(k, { name, tracks: [] });
-          map.get(k).tracks.push(t);
-        });
+        const k = trackFolder(t);
+        if(!map.has(k)) map.set(k, { name: k, tracks: [] });
+        map.get(k).tracks.push(t);
       });
       return map;
     }
-    function trackHasArtist(t, key){ return splitArtists(t).some(n => artistKey(n) === key); }
-    function renderArtists(){
+    function renderFolders(){
       const all = Array.from(state.tracks.values());
       if(!all.length){ content.innerHTML = emptyHTML('library'); bindContent(); return; }
-      const map = groupByArtist();
-      let groups = Array.from(map.values()).sort((a,b)=> a.name.localeCompare(b.name, 'es'));
-      if(state.search) groups = groups.filter(g => g.name.toLowerCase().includes(state.search.toLowerCase()));
+      const map = groupByFolder();
+      let groups = Array.from(map.values()).sort((a,b)=>{
+        if(!a.name) return 1;
+        if(!b.name) return -1;
+        return a.name.localeCompare(b.name, 'es');
+      });
+      if(state.search) groups = groups.filter(g => (g.name || 'Sin carpeta').toLowerCase().includes(state.search.toLowerCase()));
       if(!groups.length){ content.innerHTML = emptyHTML('search'); bindContent(); return; }
       paintList('', groups.map(g => {
         const ts = g.tracks;
         const rep = sortedTracks(ts)[0];
-        return '<div class="group-row" data-artist="' + esc(g.name) + '">' + coverHTML(rep) +
-          '<div class="meta"><div class="t">' + esc(g.name) + '</div><div class="a">' + ts.length + (ts.length === 1 ? ' canción' : ' canciones') + '</div></div>' +
+        const label = g.name || 'Sin carpeta';
+        return '<div class="group-row" data-folder="' + esc(g.name) + '">' + coverHTML(rep) +
+          '<div class="meta"><div class="t">' + esc(label) + '</div><div class="a">' + ts.length + (ts.length === 1 ? ' canción' : ' canciones') + '</div></div>' +
           '<span class="chev">' + icon('chevR') + '</span></div>';
       }), '', null, null);
       bindContent();
@@ -4306,12 +4331,13 @@
     function renderDetail(){
       const d = state.detail;
       let title = '', sub = '', repTrack = null, tracks = [];
-      if(d.type === 'artist'){
-        /* v4.66 · La ficha reúne las canciones donde el artista
-           firma, solo o en colaboración (misma separación que la
-           vista Artistas), no solo las de su nombre exacto. */
-        tracks = Array.from(state.tracks.values()).filter(t => trackHasArtist(t, artistKey(d.key)));
-        title = d.key; repTrack = sortedTracks(tracks)[0];
+      if(d.type === 'folder'){
+        /* v4.79 · La ficha de una carpeta reúne las canciones que
+           salieron de ella al importarse; la clave '' es el grupo
+           «Sin carpeta» de los archivos sueltos y de lo importado
+           antes de que la app guardara la carpeta. */
+        tracks = Array.from(state.tracks.values()).filter(t => trackFolder(t) === d.key);
+        title = d.key || 'Sin carpeta'; repTrack = sortedTracks(tracks)[0];
         sub = tracks.length + (tracks.length === 1 ? ' canción' : ' canciones');
       } else if(d.type === 'playlist'){
         const pl = d.key === '__favs' ? favPlaylist() : state.playlists.find(p => p.id === d.key);
@@ -4329,7 +4355,7 @@
         actions += '<button class="btn btn-ghost" data-act="renamePlaylist">' + icon('pencil','sm') + 'Renombrar</button>' +
                    '<button class="btn btn-ghost" data-act="deletePlaylist">' + icon('trash','sm') + 'Borrar</button>';
       }
-      const immersive = d.type === 'artist' && !!repTrack;
+      const immersive = d.type === 'folder' && !!repTrack;
       let head;
       if(immersive){
         const cols = trackColors(repTrack);
@@ -4950,7 +4976,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.78';
+    const APP_VERSION = '4.79';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -6325,8 +6351,8 @@
       if(gotoFavs){ state.view = 'playlists'; state.detail = { type:'playlist', key:'__favs' }; render(); $('#main').scrollTop = 0; return; }
       const act = e.target.closest('[data-act]');
       if(act){ handleAct(act.dataset.act); return; }
-      const artist = e.target.closest('[data-artist]');
-      if(artist){ state.detail = { type:'artist', key: artist.dataset.artist }; render(); $('#main').scrollTop = 0; return; }
+      const folderRow = e.target.closest('[data-folder]');
+      if(folderRow){ state.detail = { type:'folder', key: folderRow.dataset.folder }; render(); $('#main').scrollTop = 0; return; }
       const pl = e.target.closest('[data-playlist]');
       if(pl){ state.detail = { type:'playlist', key: pl.dataset.playlist }; render(); $('#main').scrollTop = 0; return; }
       const dupRow = e.target.closest('[data-dup-row]');
@@ -6394,7 +6420,7 @@
          ahora» y el Escenario (CSS de la v4.57): tocar una
          pestaña desde ahí cierra la vista grande y cambia de
          vista, sin tocar el audio ni la cola — el menú Canciones
-         / Artistas / Playlists / Duplicadas queda accesible
+         / Carpetas / Playlists / Duplicadas queda accesible
          siempre, también mientras suena una canción. */
       $('#np').classList.remove('open');
       if($('#stage').classList.contains('open')) closeStage();
@@ -6571,9 +6597,10 @@
       const items = e.dataTransfer.items;
       if(items && items.length && items[0].webkitGetAsEntry){
         const files = [];
+        const dropPaths = new Map(); // v4.79: ruta de cada archivo arrastrado, para saber su carpeta
         const entries = Array.from(items).map(i => i.webkitGetAsEntry()).filter(Boolean);
         async function walk(entry){
-          if(entry.isFile){ await new Promise(r => entry.file(f => { files.push(f); r(); }, () => r())); }
+          if(entry.isFile){ await new Promise(r => entry.file(f => { files.push(f); dropPaths.set(f, entry.fullPath || ''); r(); }, () => r())); }
           else if(entry.isDirectory){
             const reader = entry.createReader();
             /* readEntries() devuelve como máximo 100 entradas por llamada:
@@ -6589,7 +6616,7 @@
           }
         }
         for(const en of entries) await walk(en);
-        importFiles(files);
+        importFiles(files, f => dropPaths.get(f) || '');
       } else {
         importFiles(e.dataTransfer.files);
       }
