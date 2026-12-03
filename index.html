@@ -643,6 +643,11 @@
         will-change:transform;
       }
       .vinyl-disc img{ width:100%; height:100%; object-fit:cover; display:block; }
+      /* v4.82 · Ninguna imagen de la app se puede arrastrar: las
+         portadas son <img> y el navegador las arrastraba como
+         cualquier imagen, disparando la zona de soltar archivos
+         (ver el arreglo junto a los listeners de arrastre). */
+      img{ -webkit-user-drag:none; }
       /* Etiqueta central: anillo con el color de la canción (en el mini,
          el color de acento) y el agujero oscuro del eje en el centro */
       .vinyl-disc::before{
@@ -2391,7 +2396,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.81</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.82</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -5024,7 +5029,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.81';
+    const APP_VERSION = '4.82';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -6637,12 +6642,32 @@
     $('#folderInput').addEventListener('change', e => { importFiles(e.target.files); e.target.value = ''; });
 
     /* Arrastrar y soltar */
+    /* v4.82 · Arreglado lo que vio Sando: al mantener presionado
+       el disco de «Sonando ahora» y arrastrarlo, la app abría su
+       zona de «Suelta tu música aquí» y al soltar avisaba «No
+       encontré archivos de audio ahí.». La portada es un <img> y
+       el navegador lo arrastraba como imagen, y los listeners de
+       la ventana reaccionaban a cualquier arrastre. Doble arreglo:
+       (1) ninguna imagen de la app inicia un arrastre (el CSS
+       «-webkit-user-drag:none» de arriba y este dragstart que lo
+       corta en seco), y (2) la zona de soltar y el soltado solo
+       reaccionan cuando el arrastre trae archivos de verdad
+       (dataTransfer.types con «Files», como al arrastrar desde el
+       explorador); si el navegador no expone los tipos, se
+       mantiene el comportamiento de siempre. Arrastrar archivos
+       reales a la app sigue funcionando igual. */
+    document.addEventListener('dragstart', e => { if(e.target && e.target.tagName === 'IMG') e.preventDefault(); });
+    function dragHasFiles(e){
+      const t = e.dataTransfer && e.dataTransfer.types;
+      return !t || Array.from(t).indexOf('Files') !== -1;
+    }
     let dragCount = 0;
-    window.addEventListener('dragenter', e => { e.preventDefault(); dragCount++; $('#dropVeil').classList.add('show'); });
-    window.addEventListener('dragleave', e => { dragCount--; if(dragCount <= 0){ dragCount = 0; $('#dropVeil').classList.remove('show'); } });
+    window.addEventListener('dragenter', e => { if(!dragHasFiles(e)) return; e.preventDefault(); dragCount++; $('#dropVeil').classList.add('show'); });
+    window.addEventListener('dragleave', e => { if(!dragHasFiles(e)) return; dragCount--; if(dragCount <= 0){ dragCount = 0; $('#dropVeil').classList.remove('show'); } });
     window.addEventListener('dragover', e => e.preventDefault());
     window.addEventListener('drop', async e => {
       e.preventDefault(); dragCount = 0; $('#dropVeil').classList.remove('show');
+      if(!dragHasFiles(e)) return;
       const items = e.dataTransfer.items;
       if(items && items.length && items[0].webkitGetAsEntry){
         const files = [];
