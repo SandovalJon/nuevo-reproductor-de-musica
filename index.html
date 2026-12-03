@@ -2321,6 +2321,24 @@
         .np-controls{ margin-top:6px; }
         .np-actions{ margin-top:8px; }
       }
+      /* v4.84 · «Sonando ahora» también se adapta a los títulos
+         largos, con los mismos escalones del Escenario (v4.83):
+         la reserva de la v4.74 está calculada para 5 líneas, y un
+         título de 6+ (como el de DayDay, de +100 caracteres) la
+         excedía y empujaba el grupo de controles. Con la letra
+         achicada por escalones, el título largo vuelve a caber
+         en la reserva (6 líneas a 34px ≈ 224px + artista < los
+         284px reservados) y «Siguiente» no se mueve; en el
+         teléfono, la columna principal gana aire sin desplazar.
+         Las clases las pone syncPlayerUI según el largo. */
+      .np-title h2.long{ font-size:30px; }
+      .np-title h2.xlong{ font-size:24px; }
+      .np-col-main .np-title h2.long{ font-size:34px; }
+      .np-col-main .np-title h2.xlong{ font-size:27px; }
+      @media (max-width:959px){
+        .np-title h2.long{ font-size:26px; }
+        .np-title h2.xlong{ font-size:22px; }
+      }
       /* v4.57 · El menú de pestañas, siempre a la mano: hasta la
          v4.56 la barra Canciones / Artistas / Playlists / Duplicadas
          (z-index 44) quedaba BAJO «Sonando ahora» y el Escenario
@@ -2414,7 +2432,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.83</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.84</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -5047,7 +5065,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.83';
+    const APP_VERSION = '4.84';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -5727,7 +5745,12 @@
       const applyCovers = () => {
         setBigCover(npCoverEl, t);
         setBigCover(stageCoverEl, t);
-        $('#npTitle').textContent = t.title;
+        const npTitleEl = $('#npTitle');
+        npTitleEl.textContent = t.title;
+        // v4.84: escalones por largo también en «Sonando ahora» (como el Escenario en v4.83).
+        const npTitleLen = (t.title || '').length;
+        npTitleEl.classList.toggle('long', npTitleLen > 70 && npTitleLen <= 130);
+        npTitleEl.classList.toggle('xlong', npTitleLen > 130);
         $('#npArtist').textContent = t.artist + (t.album && t.album !== 'Álbum desconocido' ? ' · ' + t.album : '');
         npCoverEl.classList.remove('swap'); stageCoverEl.classList.remove('swap');
         if(titleBox) titleBox.classList.remove('swap');
