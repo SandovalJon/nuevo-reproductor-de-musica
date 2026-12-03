@@ -2391,10 +2391,11 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.79</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.80</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
+          <button class="btn btn-ghost" id="btnRefreshLib"><span data-ic="refresh"></span>Actualizar biblioteca</button>
           <button class="btn btn-ghost" id="btnInstall" hidden><span data-ic="download"></span>Instalar app</button>
           <button class="btn btn-acc" id="btnAddTop"><span data-ic="plus"></span>Agregar</button>
         </div>
@@ -3562,6 +3563,33 @@
       const n = state.tracks.size;
       el.textContent = n + (n === 1 ? ' canción' : ' canciones');
     }
+    /* v4.80 · Botón «Actualizar biblioteca» en la cabecera, pedido
+       de Sando («no hay un boton para actualizar biblioteca»):
+       refresca los números y la vista SIN cerrar la app. Relee
+       las fichas guardadas y reconstruye el índice en memoria
+       (de cada canción se conserva su objeto en memoria, que es
+       el más fresco —p. ej. su «lastPlayedAt» de esta sesión—),
+       repinta la vista actual con su contador y refresca la
+       línea de progreso de «Sonando ahora». No toca archivos,
+       calificaciones ni la sincronización: es ponerse al día en
+       pantalla. Y de raíz: esa línea («Calificadas X de Y») solo
+       se repintaba desde syncPlayerUI() cuando había una canción
+       cargada, así que tras un «Borrar las que no me gustan» sin
+       nada sonando quedaba con el total viejo; desde esta
+       versión render() también la refresca (ver su cierre). */
+    async function refreshLibrary(){
+      try{
+        const rows = await dbGetAll('tracks');
+        if(Array.isArray(rows)){
+          const next = new Map();
+          rows.forEach(t => { if(t && t.id) next.set(t.id, state.tracks.get(t.id) || t); });
+          state.tracks = next;
+        }
+      }catch(e){ /* si la lectura falla, se refresca con lo que hay en memoria */ }
+      render();
+      if(typeof updateRateProgress === 'function') updateRateProgress();
+      toast('Biblioteca actualizada · ' + state.tracks.size + (state.tracks.size === 1 ? ' canción' : ' canciones'));
+    }
     function render(){
       paintToken++; // v3.2: cancela las tandas pendientes de la vista anterior
       updateLibCount();
@@ -3619,6 +3647,10 @@
       else if(state.view === 'duplicates') renderDuplicates();
       if(dir || firstRender) applyCascade();
       observeCovers();
+      // v4.80: la línea «Calificadas X de Y» de «Sonando ahora» se
+      // refresca con cada render (antes solo la repintaba la
+      // reproducción, y tras borrar canciones quedaba vieja).
+      if(typeof updateRateProgress === 'function') updateRateProgress();
     }
     /* ================= Inicio renovado (v2.0) ================= */
     function greetingText(){
@@ -4976,7 +5008,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.79';
+    const APP_VERSION = '4.80';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -6584,6 +6616,7 @@
       }));
     }
     $('#btnAddTop').addEventListener('click', addMenu);
+    $('#btnRefreshLib').addEventListener('click', refreshLibrary);
     $('#fileInput').addEventListener('change', e => { importFiles(e.target.files); e.target.value = ''; });
     $('#folderInput').addEventListener('change', e => { importFiles(e.target.files); e.target.value = ''; });
 
