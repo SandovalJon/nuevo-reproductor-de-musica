@@ -565,7 +565,7 @@
       @keyframes drift{ from{ transform:scale(1.12) rotate(0deg); } to{ transform:scale(1.22) rotate(6deg); } }
       @media (prefers-reduced-motion: reduce){ .stage.playing .stage-bg-layer.active{ animation:none; } .stage-bg-layer{ transition:none; } }
       .stage::after{ content:""; position:absolute; inset:0; z-index:1; background:linear-gradient(180deg, rgba(0,0,0,.30), rgba(0,0,0,.22) 40%, rgba(0,0,0,.62)), radial-gradient(ellipse at center, transparent 30%, rgba(0,0,0,.5) 100%); }
-      .stage-in{ position:relative; z-index:2; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; padding:24px; text-align:center; overflow-y:auto; }
+      .stage-in{ position:relative; z-index:2; height:100%; display:flex; flex-direction:column; align-items:center; justify-content:center; justify-content:safe center; padding:24px; text-align:center; overflow-y:auto; }
       .stage-cover{
         width:min(72vw, 40vh, 430px); aspect-ratio:1; border-radius:32px; overflow:hidden; position:relative; flex:none;
         display:flex; align-items:center; justify-content:center; font-size:130px; font-weight:800; color:rgba(255,255,255,.94);
@@ -582,6 +582,24 @@
       @media (prefers-reduced-motion: reduce){ .stage.playing .stage-cover{ animation:none; filter:none; } }
       /* Escenario en grande v1.8: tipografía gigante */
       .stage h2{ margin:28px 0 6px; font-size:clamp(36px, 7.2vw, 68px); font-weight:800; letter-spacing:-.03em; line-height:1.04; max-width:920px; text-shadow:0 3px 28px rgba(0,0,0,.5); overflow-wrap:break-word; }
+      /* v4.83 · El Escenario se adapta a los títulos largos (visto
+         por Sando con un título de +100 caracteres: la columna
+         crecía más que la pantalla, los controles quedaban fuera
+         y la parte de arriba de la portada se perdía sin poder
+         alcanzarla ni desplazando). Según el largo del título
+         (clases que pone syncPlayerUI), la letra se achica por
+         escalones y la portada, el visualizador y los márgenes
+         ceden espacio, para que todo quepa a la vez; y con
+         «safe center» en .stage-in, si aun así sobra alto, la
+         parte de arriba siempre se alcanza desplazando. Los
+         títulos normales no cambian en nada. */
+      .stage h2.long{ font-size:clamp(27px, 5vw, 48px); margin-top:18px; }
+      .stage h2.xlong{ font-size:clamp(22px, 4vw, 38px); margin-top:14px; }
+      .stage:has(h2.long) .stage-cover{ width:min(72vw, 27vh, 430px); }
+      .stage:has(h2.xlong) .stage-cover{ width:min(72vw, 22vh, 430px); }
+      .stage:has(h2.long) .stage-spec{ height:54px; margin-top:18px; }
+      .stage:has(h2.long) .stage-prog{ margin-top:18px; }
+      .stage:has(h2.long) .stage-controls{ margin-top:20px; }
       .stage p.stage-artist{ margin:0; font-size:clamp(20px, 3.6vw, 34px); font-weight:500; opacity:.92; text-shadow:0 2px 18px rgba(0,0,0,.45); }
       .stage-next{
         display:none; align-items:center; gap:12px; margin-top:24px; padding:10px 16px 10px 10px;
@@ -2396,7 +2414,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.82</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.83</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -5029,7 +5047,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.82';
+    const APP_VERSION = '4.83';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -5743,7 +5761,12 @@
       // Escenario (hereda el mismo fondo inmersivo aplicado arriba)
       const st = $('#stage');
       st.classList.toggle('playing', playing);
-      $('#stageTitle').textContent = t.title;
+      const stageTitleEl = $('#stageTitle');
+      stageTitleEl.textContent = t.title;
+      // v4.83: escalón de tamaño del Escenario según el largo del título.
+      const stageTitleLen = (t.title || '').length;
+      stageTitleEl.classList.toggle('long', stageTitleLen > 70 && stageTitleLen <= 130);
+      stageTitleEl.classList.toggle('xlong', stageTitleLen > 130);
       $('#stageArtist').textContent = t.artist;
       $('#stagePlay').innerHTML = icon(playing ? 'pause' : 'play');
       /* v3.6 · Sin fricción: el trabajo pesado del cambio de canción se
