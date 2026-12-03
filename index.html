@@ -2391,7 +2391,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.80</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.81</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones"><span data-ic="cloud"></span>Sincronizar<span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate"><span data-ic="refresh"></span>Actualizar app</button>
@@ -3356,10 +3356,26 @@
       else arr.sort((a,b)=> b.addedAt - a.addedAt);
       return arr;
     }
+    /* v4.81 · El buscador ignora los acentos (pedido de Sando:
+       «que el buscador identifique las palabras sin acento»):
+       se pliegan los dos lados —lo escrito y el título, artista
+       y álbum de cada ficha— pasando a minúsculas, descomponiendo
+       en NFD y quitando las marcas diacríticas, así «cancion»
+       encuentra «Canción» y «Jose» encuentra «José», y al revés
+       también. La ñ se respeta (es letra, no acento): se protege
+       antes de descomponer para que «niño» no salga al buscar
+       «nino». Solo cambia la búsqueda; ningún texto guardado se
+       toca, y como todo el filtrado pasa por matchesSearch, el
+       arreglo vale en Canciones, Carpetas, Playlists,
+       Duplicadas y al reproducir desde el filtro. */
+    function foldSearch(s){
+      return String(s || '').toLowerCase().replace(/ñ/g, '\uE000').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\uE000/g, 'ñ');
+    }
     function matchesSearch(t){
       if(!state.search) return true;
-      const q = state.search.toLowerCase();
-      return t.title.toLowerCase().includes(q) || t.artist.toLowerCase().includes(q) || t.album.toLowerCase().includes(q);
+      const q = foldSearch(state.search);
+      if(!q) return true;
+      return foldSearch(t.title).includes(q) || foldSearch(t.artist).includes(q) || foldSearch(t.album).includes(q);
     }
     /* v4.47 · Filtro por estrellas: la misma normalización 0–3 que
        usa starsHTML sobre el campo «stars» de la ficha. Se combina
@@ -5008,7 +5024,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.80';
+    const APP_VERSION = '4.81';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
