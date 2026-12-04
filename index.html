@@ -2470,7 +2470,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.88</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.89</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones" title="Sincronizar"><span data-ic="cloud"></span><span class="btn-lbl">Sincronizar</span><span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate" aria-label="Actualizar app" title="Actualizar app"><span data-ic="refresh"></span><span class="btn-lbl">Actualizar app</span></button>
@@ -2579,6 +2579,7 @@
             <button class="btn btn-danger-soft" id="btnClearLibrary"><span data-ic="trash"></span>Vaciar biblioteca</button>
             <button class="btn btn-danger-soft" id="btnDeleteDisliked"><span data-ic="trash"></span>Borrar las que no me gustan</button>
             <button class="btn btn-danger-soft" id="btnResetRatings"><span data-ic="refresh"></span>Resetear calificaciones</button>
+            <button class="btn btn-ghost" id="btnCleanGhosts"><span data-ic="sparkle"></span>Limpiar fantasmas</button>
             </div>
           </div>
           <div id="content"></div>
@@ -2817,9 +2818,35 @@
     function reqP(rq){ return new Promise((res, rej)=>{ rq.onsuccess = ()=>res(rq.result); rq.onerror = ()=>rej(rq.error); }); }
     const dbGet = (store, key) => reqP(tx(store,'readonly').get(key));
     const dbGetAll = store => reqP(tx(store,'readonly').getAll());
-    const dbPut = (store, val, key) => reqP(tx(store,'readwrite').put(val, key));
-    const dbDel = (store, key) => reqP(tx(store,'readwrite').delete(key));
-    const dbClear = store => reqP(tx(store,'readwrite').clear());
+    const dbGetAllKeys = store => reqP(tx(store,'readonly').getAllKeys());
+    /* v4.89 · Las ESCRITURAS esperan ahora a que la transacción
+       se CONFIRME (oncomplete), no solo a que la petición
+       responda: hasta la v4.88 dbPut resolvía con el onsuccess
+       de la petición, y una transacción podía abortarse después
+       (importaciones enormes, el navegador o la PC bajo presión,
+       la pestaña cerrada a media importación) dejando la ficha
+       de la canción escrita pero su ARCHIVO no — la entrada
+       «fantasma» que luego no suena. Con la espera a la
+       confirmación, si el archivo no se guarda, la importación
+       de esa canción falla entera y se cuenta como omitida, sin
+       dejar fantasmas nuevos. Las lecturas no cambian. */
+    function txP(store, mode, run){
+      return new Promise((res, rej)=>{
+        let t;
+        try{ t = db.transaction(store, mode); }catch(e){ rej(e); return; }
+        let out;
+        t.oncomplete = () => res(out);
+        t.onerror = () => rej(t.error);
+        t.onabort = () => rej(t.error || new Error('Transacción cancelada'));
+        try{
+          const rq = run(t.objectStore(store));
+          if(rq) rq.onsuccess = () => { out = rq.result; };
+        }catch(e){ try{ t.abort(); }catch(_){ } rej(e); }
+      });
+    }
+    const dbPut = (store, val, key) => txP(store, 'readwrite', s => s.put(val, key));
+    const dbDel = (store, key) => txP(store, 'readwrite', s => s.delete(key));
+    const dbClear = store => txP(store, 'readwrite', s => s.clear());
 
     /* ================= Metadatos: ID3v2 / ID3v1 ================= */
     function decodeText(bytes, enc){
@@ -3230,6 +3257,17 @@
          rellena la carpeta de las que ya estaban sin ella. La ruta
          de cada archivo llega del arrastre (pathOf) o de
          webkitRelativePath (selector de carpeta). */
+      /* v4.89 · Antes de indexar, la memoria se completa con las
+         fichas que estén en la base de datos y falten en memoria:
+         el índice de existentes salía solo de state.tracks, y una
+         importación lanzada con la biblioteca a medio asentar
+         podía no ver canciones que sí estaban guardadas y crear
+         su entrada otra vez (los pares «Copia idéntica» del 3 de
+         diciembre). Solo se AÑADE lo que falte; no se quita nada. */
+      try{
+        const rowsNow = await dbGetAll('tracks');
+        if(Array.isArray(rowsNow)) rowsNow.forEach(t => { if(t && t.id && !state.tracks.has(t.id)) state.tracks.set(t.id, t); });
+      }catch(e){ /* si la lectura falla, se indexa con la memoria, como antes */ }
       const existingByKey = new Map();
       Array.from(state.tracks.values()).forEach(t => {
         const k = t.fileName + '|' + t.size;
@@ -3709,6 +3747,7 @@
           $('#btnClearLibrary').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
           $('#btnDeleteDisliked').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
           $('#btnResetRatings').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
+          $('#btnCleanGhosts').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
           $('#starFilterRow').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
           $('#btnGoDuplicates').style.display = (state.view === 'duplicates') ? 'none' : '';
           content.classList.remove('screen-in', 'screen-fwd', 'screen-back', 'cascade');
@@ -3731,6 +3770,7 @@
       $('#btnClearLibrary').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
       $('#btnDeleteDisliked').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
       $('#btnResetRatings').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
+      $('#btnCleanGhosts').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
       $('#starFilterRow').style.display = (state.view === 'songs' && !state.detail) ? '' : 'none';
       $('#btnGoDuplicates').style.display = (state.view === 'duplicates') ? 'none' : '';
       const firstRender = !renderedOnce;
@@ -5136,7 +5176,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.88';
+    const APP_VERSION = '4.89';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -6362,6 +6402,62 @@
       });
     }
 
+    /* v4.89 · «Limpiar fantasmas»: las entradas cuya ficha existe
+       pero cuyo archivo NO está en el almacén de archivos —al
+       darles play sale «No se encontró el archivo de esta
+       canción»— se detectan y se borran de una vez. La revisión
+       se hace contra la base de datos misma (las fichas frescas
+       y las CLAVES del almacén de archivos, sin cargar ningún
+       blob), no contra la memoria, así que el resultado no
+       depende de cómo haya cargado la vista. Cada fantasma se
+       borra con purgeTrack, la misma limpieza del borrado
+       individual (ficha, archivo, portada, playlists y cola), y
+       el mapa de sincronización de calificaciones NO se toca,
+       igual que en el borrado individual: si la canción vuelve a
+       importarse, recupera su calificación. Las entradas con
+       archivo quedan intactas. Al terminar, las canciones que se
+       quedaron sin NINGUNA copia reproducible se listan en un
+       aviso, para reimportarlas desde la PC. */
+    async function cleanGhostTracks(){
+      let rows, fileKeys;
+      try{
+        [rows, fileKeys] = await Promise.all([dbGetAll('tracks'), dbGetAllKeys('files')]);
+      }catch(e){ toast('No se pudo revisar la biblioteca. Inténtalo de nuevo.'); return; }
+      if(!Array.isArray(rows) || !Array.isArray(fileKeys)){ toast('No se pudo revisar la biblioteca. Inténtalo de nuevo.'); return; }
+      const have = new Set(fileKeys);
+      const ghosts = rows.filter(t => t && t.id && !have.has(t.id));
+      if(!ghosts.length){ toast('Sin fantasmas: todas tus canciones tienen su archivo ✔'); return; }
+      const ghostIds = new Set(ghosts.map(t => t.id));
+      const bySong = new Map();
+      rows.forEach(t => {
+        if(!t || !t.id) return;
+        const k = dupKey(t);
+        if(!bySong.has(k)) bySong.set(k, []);
+        bySong.get(k).push(t);
+      });
+      const zeroCopies = [];
+      bySong.forEach(ts => { if(ts.every(t => ghostIds.has(t.id))) zeroCopies.push(ts[0]); });
+      zeroCopies.sort((a, b) => String(a.title).localeCompare(String(b.title)));
+      const n = ghosts.length;
+      const text = 'Se encontraron ' + n + (n === 1
+        ? ' entrada sin archivo dentro de la app: no puede sonar. Se borrará solo esa entrada; las canciones con archivo quedan intactas con su calificación, el mapa de sincronización no se toca y los archivos de tu PC tampoco.'
+        : ' entradas sin archivo dentro de la app: no pueden sonar. Se borrarán solo esas entradas; las canciones con archivo quedan intactas con su calificación, el mapa de sincronización no se toca y los archivos de tu PC tampoco.');
+      confirmModal('¿Limpiar canciones fantasma?', text, 'Sí, limpiarlas', async () => {
+        for(const t of ghosts){ await purgeTrack(t.id); }
+        render();
+        toast('Limpieza lista: ' + n + (n === 1 ? ' fantasma borrada' : ' fantasmas borradas'));
+        if(zeroCopies.length){
+          openModal('<h3>Sin ninguna copia que suene</h3><p>' + (zeroCopies.length === 1
+            ? 'Esta canción se quedó sin ninguna copia reproducible en la app. Vuelve a importarla desde tu PC cuando quieras:'
+            : 'Estas ' + zeroCopies.length + ' canciones se quedaron sin ninguna copia reproducible en la app. Vuelve a importarlas desde tu PC cuando quieras:') + '</p>' +
+            '<div style="max-height:38vh; overflow-y:auto; text-align:left;">' +
+            zeroCopies.map(t => '<p>· ' + esc(t.title) + ' — ' + esc(t.artist) + '</p>').join('') +
+            '</div><div class="row-btns"><button class="btn btn-acc" id="modalOk">Entendido</button></div>');
+          $('#modalOk').addEventListener('click', closeModal);
+        }
+      });
+    }
+
     /* v4.37 · «Resetear calificaciones»: pedido por Sando —como solo
        tiene una carpeta de canciones, quiere poder dejar sin calificar
        de una vez todas las que están cargadas—. El botón vive en la
@@ -6744,6 +6840,7 @@
     $('#btnClearLibrary').addEventListener('click', clearLibrary);
     $('#btnDeleteDisliked').addEventListener('click', deleteDislikedTracks);
     $('#btnResetRatings').addEventListener('click', resetLoadedRatings);
+    $('#btnCleanGhosts').addEventListener('click', cleanGhostTracks);
     function addMenu(){
       openSheet('<h3>Agregar música</h3><p class="sub">Los archivos se guardan solo en este dispositivo. Tu música nunca se sube a internet.</p>' +
         '<button class="sheet-item" data-a="files">' + icon('file') + 'Elegir archivos</button>' +
