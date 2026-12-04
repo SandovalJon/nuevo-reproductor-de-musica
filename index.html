@@ -2470,7 +2470,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.87</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.88</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones" title="Sincronizar"><span data-ic="cloud"></span><span class="btn-lbl">Sincronizar</span><span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate" aria-label="Actualizar app" title="Actualizar app"><span data-ic="refresh"></span><span class="btn-lbl">Actualizar app</span></button>
@@ -4044,7 +4044,7 @@
       'official audio', 'audio oficial', 'official video', 'video oficial',
       'music video', 'video musical', 'official mv', 'visualizer', 'visualizador',
       'og version', 'original version', 'version original',
-      'remastered', 'remasterizado', 'remaster', 'lyrics', 'letra', 'en vivo',
+      'remastered', 'remasterizado', 'remaster', 'lyrics', 'letra', 'en vivo', 'unplugged',
       'official', 'oficial', 'audio', 'video', 'live', 'mv', 'hd', '4k', 'hq'];
     /* v4.25 · Un segmento entre paréntesis/corchetes SOLO se quita
        si es un calificativo conocido (o una colaboración): hasta la
@@ -4057,7 +4057,11 @@
       if(!c) return true;
       if(/^(feat|ft|featuring)\b/.test(c)) return true;
       for(const q of DUP_QUALS){
-        if(c === q || c.startsWith(q + ' ')) return true;
+        // v4.88: también vale que el calificativo CIERRE el segmento
+        // («(MTV Unplugged)» es la versión acústica en vivo, como
+        // «en vivo»); sin esto, ese paréntesis se quedaba pegado
+        // al título base y la copia no agrupaba con las demás.
+        if(c === q || c.startsWith(q + ' ') || c.endsWith(' ' + q)) return true;
       }
       return false;
     }
@@ -4103,6 +4107,26 @@
       } else {
         s = cutFeat(s);
       }
+      /* v4.88 · Un segmento que es el PROPIO artista sobra donde
+         caiga, no solo al frente: «Los Malaventurados No Lloran
+         - PANDA - (REMASTERED IN HD)» lo trae en medio y «Panda
+         - Los Malaventurados… - PXNDX» lo trae en los dos
+         extremos, y esos segmentos dejaban cada copia con una
+         clave distinta (Sando, con captura: «no me salen en
+         duplicados»). Se quitan los segmentos que, con el alias
+         aplicado, son el artista; si el título tiene un solo
+         segmento o quitarlos lo vaciaría, no se toca nada. La
+         huella de sincronización no se entera: esto es solo la
+         clave de Duplicadas. */
+      if(artistKey && s){
+        const segs = s.split(/\s+[-–—|]\s+/)
+          .map(x => x.replace(/^[\s\-–—|:·•]+/, '').replace(/[\s\-–—|:·•]+$/, '').trim())
+          .filter(Boolean);
+        if(segs.length > 1){
+          const kept = segs.filter(x => dupAliasKey(x) !== artistKey);
+          if(kept.length && kept.length < segs.length) s = kept.join(' - ');
+        }
+      }
       // Calificativos sueltos al final, tras separador o pegados,
       // en bucle: «video oficial hd» pierde dos capas.
       let prev = null;
@@ -4122,6 +4146,14 @@
       // comparar: se conserva el título normalizado tal cual.
       return s || fpNorm(title);
     }
+    /* v4.88 · El mismo artista con dos grafías oficiales: la
+       banda Panda se escribe «PXNDX» en las etiquetas, pero los
+       títulos de YouTube mezclan «Panda» y «PXNDX» como si
+       fueran lo mismo (y lo son). El alias unifica la clave de
+       Duplicadas — del artista y de los segmentos del título —
+       sin tocar la huella de sincronización. */
+    const DUP_ARTIST_ALIASES = { 'panda': 'pxndx' };
+    function dupAliasKey(s){ return DUP_ARTIST_ALIASES[s] || s; }
     function dupArtistKey(artist){
       // El mismo artista a veces llega como «X», «X - Topic»
       // (canales automáticos) o «X Oficial»: se comparan igual.
@@ -4134,6 +4166,7 @@
         }
         s = s.replace(/[\s\-–—|:·•]+$/, '').trim();
       }
+      s = dupAliasKey(s);
       return s || fpNorm(artist);
     }
     function dupKey(t){
@@ -5103,7 +5136,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.87';
+    const APP_VERSION = '4.88';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
