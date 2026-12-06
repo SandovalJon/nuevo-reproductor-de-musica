@@ -2470,7 +2470,7 @@
       <header class="top">
         <div class="top-in">
           <h1><span class="vh">Sonando</span><span class="top-sub">Tu música vive aquí. Tus calificaciones se sincronizan.</span></h1>
-          <span class="version-tag" id="versionTag" title="Versión de la app">v4.91</span>
+          <span class="version-tag" id="versionTag" title="Versión de la app">v4.92</span>
           <span class="version-tag lib-count" id="libCount" title="Total de canciones en tu biblioteca"><span data-ic="note"></span><span id="libCountTxt">0 canciones</span></span>
           <button class="btn btn-ghost" id="btnSync" aria-label="Sincronización de calificaciones" title="Sincronizar"><span data-ic="cloud"></span><span class="btn-lbl">Sincronizar</span><span class="sync-dot" id="syncDot" hidden></span></button>
           <button class="btn btn-ghost" id="btnUpdate" aria-label="Actualizar app" title="Actualizar app"><span data-ic="refresh"></span><span class="btn-lbl">Actualizar app</span></button>
@@ -4151,7 +4151,18 @@
       if(firstSep >= 0 && artistKey){
         const seg1 = s.slice(0, firstSep);
         const seg1Clean = cutFeat(seg1).replace(/[\s\-–—|:·•]+$/, '').trim();
-        if(seg1Clean && seg1Clean === artistKey) rest = s.slice(firstSep).replace(/^[\s\-–—|]+/, '');
+        /* v4.92 · El segmento del artista también llega CONJUNTO:
+           «DUKI, CA7RIEL - Muero de Fiesta…» trae a los dos
+           artistas separados por coma (o «&»/«;») en el primer
+           segmento, y la igualdad exacta con el artista fallaba,
+           así que esa copia quedaba con otra clave y no agrupaba
+           con la de «ft. Ca7riel (prod. Yesan)» (Sando, con
+           captura: «todavia hay duplicados»). Vale si el PRIMER
+           artista del segmento conjunto es el de la canción;
+           «Dukito, CA7RIEL» no cuela: el primer nombre tiene
+           que ser exactamente el artista. */
+        const seg1First = seg1Clean.split(/\s*[,;&]\s*/)[0].trim();
+        if(seg1Clean && (seg1Clean === artistKey || seg1First === artistKey)) rest = s.slice(firstSep).replace(/^[\s\-–—|]+/, '');
       }
       if(rest !== null){
         s = cutFeat(rest);
@@ -5192,7 +5203,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.91';
+    const APP_VERSION = '4.92';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
