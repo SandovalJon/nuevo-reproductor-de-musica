@@ -3244,11 +3244,36 @@
     }
 
     /* ================= Importar música ================= */
+    /* v4.94 · Wake Lock durante la importación: la pantalla no se
+       apaga mientras se agregan canciones, para que el navegador no
+       duerma la app a media tanda (Sando, 2026-12-12: «no se suben
+       en segundo plano» con 132 de 560). Si la app pasa a segundo
+       plano el navegador la pausa igual —es límite de la web—, pero
+       cada canción se guarda al momento y las repetidas se omiten,
+       así que volver a elegir los mismos archivos CONTINÚA donde
+       iba. Al volver a primer plano con la importación viva, el
+       candado se vuelve a pedir. */
+    let importRunning = false, importWakeLock = null;
+    async function importWakeLockAcquire(){
+      try{
+        if(!('wakeLock' in navigator)) return;
+        importWakeLock = await navigator.wakeLock.request('screen');
+        importWakeLock.addEventListener('release', () => { importWakeLock = null; });
+      }catch(e){ importWakeLock = null; }
+    }
+    function importWakeLockRelease(){
+      try{ if(importWakeLock) importWakeLock.release(); }catch(e){}
+      importWakeLock = null;
+    }
+    document.addEventListener('visibilitychange', () => {
+      if(importRunning && !document.hidden && !importWakeLock) importWakeLockAcquire();
+    });
     const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|opus|wav|flac|webm)$/i;
     function isAudioFile(f){ return (f.type && f.type.indexOf('audio/') === 0) || AUDIO_EXT.test(f.name); }
     async function importFiles(fileList, pathOf){
       const files = Array.from(fileList || []).filter(isAudioFile);
       if(!files.length){ toast('No encontré archivos de audio ahí.'); return; }
+      importRunning = true; importWakeLockAcquire();
       let added = 0, skipped = 0, relocated = 0;
       const newIds = []; // v4.36: ids de las canciones que nacen en ESTA importación (para el informe de heredadas)
       /* v4.79 · El índice de existentes guarda las FICHAS (puede
@@ -3387,6 +3412,7 @@
         lastImportUndo = importHits.slice();
         showImportRatingReport(added, importHits);
       }
+      importRunning = false; importWakeLockRelease();
     }
 
     /* v4.36 · Informe de importación y su deshacer: cuántas de las
@@ -5203,7 +5229,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.93';
+    const APP_VERSION = '4.94';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
