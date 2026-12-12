@@ -5203,7 +5203,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.92';
+    const APP_VERSION = '4.93';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
@@ -6794,6 +6794,15 @@
        biblioteca, como siempre. Las marcadas con «No me gusta»
        siguen fuera de la cola (playable, como en cualquier
        contexto) y el aviso final nombra el filtro aplicado. */
+    /* v4.93 · Nombre visible del detalle abierto (carpeta o
+       playlist), para los avisos de los aleatorios con contexto. */
+    function detailName(){
+      const d = state.detail; if(!d) return '';
+      if(d.type === 'folder') return d.key || 'Sin carpeta';
+      if(d.key === '__favs') return 'Favoritas';
+      const pl = state.playlists.find(p => p.id === d.key);
+      return pl ? pl.name : 'la playlist';
+    }
     $('#btnShuffleAll').addEventListener('click', ()=>{
       const starActive = state.starFilter && state.starFilter !== 'all' && state.view === 'songs' && !state.detail;
       /* v4.76 · Con el filtro «No me gusta» activo vale la
@@ -6803,6 +6812,22 @@
          cuyas canciones sean todas «No me gusta» (p. ej. una
          búsqueda dentro de otro filtro). */
       const allowDis = starActive && state.starFilter === 'dislike';
+      /* v4.93 · Arreglo pedido por Sando: dentro de una carpeta (o
+         de una playlist) «Todo en aleatorio» mezclaba TODA la
+         biblioteca e ignoraba el detalle abierto. Ahora, con un
+         detalle abierto, la mezcla se forma solo con las canciones
+         de ese detalle —las mismas que se ven, con la búsqueda
+         aplicada, igual que el «Aleatorio» propio de la ficha— y
+         el aviso nombra la carpeta o playlist. Sin detalle, el
+         botón sigue mezclando toda la biblioteca, como siempre. */
+      if(state.detail){
+        const ids = viewContextIds.slice();
+        if(!ids.length){ toast('Aquí no hay canciones para mezclar.'); return; }
+        if(!playable(ids).length){ toast('Las canciones de aquí tienen «No me gusta» y no entran en la mezcla.'); return; }
+        playContext(ids, null, { shuffle:true });
+        toast('Todo en aleatorio · ' + (state.detail.type === 'folder' ? 'carpeta «' + detailName() + '»' : 'playlist «' + detailName() + '»'));
+        return;
+      }
       let ids;
       if(starActive){
         ids = Array.from(state.tracks.values()).filter(t => matchesSearch(t) && matchesStars(t)).map(t => t.id);
@@ -6829,8 +6854,12 @@
       // reproducción arrancan al momento, como siempre.
       syncFlushUpload();
       if(!state.tracks.size){ toast('Agrega música primero y luego la mezclamos.'); return; }
-      const ids = Array.from(state.tracks.values()).filter(t => !t.rating).map(t => t.id);
-      if(!ids.length){ toast('Ya calificaste todas tus canciones 🎉'); return; }
+      /* v4.93 · Con un detalle abierto (carpeta o playlist), la
+         mezcla sin calificar también se limita a ese detalle,
+         igual que «Todo en aleatorio». */
+      const baseIds = state.detail ? viewContextIds.slice() : Array.from(state.tracks.keys());
+      const ids = baseIds.map(id => getTrack(id)).filter(t => t && !t.rating).map(t => t.id);
+      if(!ids.length){ toast(state.detail ? 'En «' + detailName() + '» ya calificaste todas 🎉' : 'Ya calificaste todas tus canciones 🎉'); return; }
       playContext(ids, null, { shuffle:true });
       // v4.31: el aviso dice al momento cuántas quedan por calificar
       // y cuántas van; el conteo vivo sigue en «Sonando ahora».
