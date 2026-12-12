@@ -3270,7 +3270,400 @@
     });
     const AUDIO_EXT = /\.(mp3|m4a|aac|ogg|opus|wav|flac|webm)$/i;
     function isAudioFile(f){ return (f.type && f.type.indexOf('audio/') === 0) || AUDIO_EXT.test(f.name); }
+
+    /* ================= Importación en segundo plano (v4.95) =================
+       La tanda corre en un Web Worker: leer etiquetas, portada,
+       colores y duración deja de depender de que la pestaña esté
+       visible, así en PC la importación sigue aunque Brave se
+       minimice o Sando trabaje en otras apps (el límite que queda
+       es que la PC se duerma o se cierre el navegador). Cada
+       canción se guarda en IndexedDB desde el worker en cuanto
+       está lista, igual que en la ruta clásica, y las repetidas
+       se omiten por nombre y tamaño: si algo se corta, volver a
+       elegir los mismos archivos continúa donde iba. Si el worker
+       no existe o falla, se cae a la ruta clásica de siempre.
+       La duración en el worker se calcula del propio archivo
+       (Xing/estimación MP3, fmt/data WAV, STREAMINFO FLAC, mvhd
+       M4A, granule OGG); si un formato no se puede medir así,
+       queda en 0 y la reproducción la corrige sola, como ya
+       pasaba con la medición clásica cuando fallaba. */
+    function importWorkerMain(){
+      const DB_NAME = 'nuevo-reproductor-musica', DB_VER = 1;
+      let db = null;
+      const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,9);
+      function openDB(){
+        return new Promise((res, rej)=>{
+          const rq = indexedDB.open(DB_NAME, DB_VER);
+          rq.onupgradeneeded = () => {
+            const d = rq.result;
+            if(!d.objectStoreNames.contains('tracks')) d.createObjectStore('tracks', { keyPath:'id' });
+            if(!d.objectStoreNames.contains('files')) d.createObjectStore('files');
+            if(!d.objectStoreNames.contains('covers')) d.createObjectStore('covers');
+            if(!d.objectStoreNames.contains('playlists')) d.createObjectStore('playlists', { keyPath:'id' });
+            if(!d.objectStoreNames.contains('kv')) d.createObjectStore('kv');
+          };
+          rq.onsuccess = () => { db = rq.result; res(db); };
+          rq.onerror = () => rej(rq.error);
+        });
+      }
+      function putP(store, val, key){
+        return new Promise((res, rej)=>{
+          const t = db.transaction(store, 'readwrite');
+          t.oncomplete = () => res();
+          t.onerror = () => rej(t.error);
+          t.onabort = () => rej(t.error || new Error('tx abortada'));
+          t.objectStore(store).put(val, key);
+        });
+      }
+      function getP(store, key){
+        return new Promise((res, rej)=>{
+          const rq = db.transaction(store, 'readonly').objectStore(store).get(key);
+          rq.onsuccess = () => res(rq.result);
+          rq.onerror = () => rej(rq.error);
+        });
+      }
+      function decodeText(bytes, enc){
+        try{
+          if(enc === 0) return new TextDecoder('iso-8859-1').decode(bytes).replace(/\0+$/,'');
+          if(enc === 1) return new TextDecoder('utf-16').decode(bytes).replace(/\0+$/,'');
+          if(enc === 2) return new TextDecoder('utf-16be').decode(bytes).replace(/\0+$/,'');
+          return new TextDecoder('utf-8').decode(bytes).replace(/\0+$/,'');
+        }catch(e){ return ''; }
+      }
+      function parseAPIC(data){
+        if(!data || data.length < 4) return null;
+        const enc = data[0];
+        let i = 1, mime = '';
+        while(i < data.length && data[i] !== 0){ mime += String.fromCharCode(data[i]); i++; }
+        i++; i++;
+        if(enc === 1 || enc === 2){
+          while(i+1 < data.length && !(data[i]===0 && data[i+1]===0)) i += 2;
+          i += 2;
+        } else {
+          while(i < data.length && data[i] !== 0) i++;
+          i++;
+        }
+        if(i >= data.length) return null;
+        const img = data.slice(i);
+        if(img.length < 100) return null;
+        return new Blob([img], { type: mime && mime.indexOf('image/')===0 ? mime : 'image/jpeg' });
+      }
+      async function readID3(blob){
+        const out = { title:'', artist:'', album:'', cover:null };
+        try{
+          const head = await blob.slice(0, 10).arrayBuffer();
+          const hv = new Uint8Array(head);
+          if(hv[0]===0x49 && hv[1]===0x44 && hv[2]===0x33){
+            const major = hv[3];
+            const tagSize = ((hv[6]&0x7f)<<21) | ((hv[7]&0x7f)<<14) | ((hv[8]&0x7f)<<7) | (hv[9]&0x7f);
+            const buf = await blob.slice(0, 10 + tagSize).arrayBuffer();
+            const v = new Uint8Array(buf);
+            let pos = 10;
+            while(pos + 10 <= v.length){
+              const id = String.fromCharCode(v[pos], v[pos+1], v[pos+2], v[pos+3]);
+              if(!/^[A-Z0-9]{4}$/.test(id)) break;
+              let size;
+              if(major === 4) size = ((v[pos+4]&0x7f)<<21) | ((v[pos+5]&0x7f)<<14) | ((v[pos+6]&0x7f)<<7) | (v[pos+7]&0x7f);
+              else size = (v[pos+4]<<24) | (v[pos+5]<<16) | (v[pos+6]<<8) | v[pos+7];
+              if(size <= 0 || pos + 10 + size > v.length + 10) break;
+              const data = v.slice(pos+10, pos+10+size);
+              if(id === 'TIT2') out.title = decodeText(data.slice(1), data[0]).trim();
+              else if(id === 'TPE1') out.artist = decodeText(data.slice(1), data[0]).trim();
+              else if(id === 'TALB') out.album = decodeText(data.slice(1), data[0]).trim();
+              else if(id === 'APIC' && !out.cover) out.cover = parseAPIC(data);
+              pos += 10 + size;
+            }
+          }
+        }catch(e){}
+        if(!out.title && !out.artist && blob.size > 128){
+          try{
+            const tail = new Uint8Array(await blob.slice(blob.size-128).arrayBuffer());
+            if(tail[0]===0x54 && tail[1]===0x41 && tail[2]===0x47){
+              const dec = b => new TextDecoder('iso-8859-1').decode(b).replace(/\0+$/,'').trim();
+              out.title = dec(tail.slice(3,33)); out.artist = dec(tail.slice(33,63)); out.album = dec(tail.slice(63,93));
+            }
+          }catch(e){}
+        }
+        return out;
+      }
+      function fromFilename(name){
+        let base = name.replace(/\.[^.]+$/, '').replace(/^\d{1,3}[\s._-]+/, '').trim();
+        const parts = base.split(/\s+[-–—]\s+/);
+        if(parts.length >= 2) return { artist: parts[0].trim(), title: parts.slice(1).join(' - ').trim() };
+        return { artist:'Artista desconocido', title: base || 'Sin título' };
+      }
+      function folderNameOf(rel){
+        if(!rel) return '';
+        const parts = String(rel).replace(/\\/g, '/').split('/').filter(Boolean);
+        parts.pop();
+        return parts.length ? parts[parts.length - 1] : '';
+      }
+      /* ---- Duración sin elemento Audio (no existe en workers) ---- */
+      const BR1 = [0,32,40,48,56,64,80,96,112,128,160,192,224,256,320,0];
+      const BR2 = [0,8,16,24,32,40,48,56,64,80,96,112,128,144,160,0];
+      const SR = { 0:[11025,12000,8000], 2:[22050,24000,16000], 3:[44100,48000,32000] };
+      async function mp3Duration(f){
+        try{
+          const head = new Uint8Array(await f.slice(0, 10).arrayBuffer());
+          let tag = 0;
+          if(head[0]===0x49 && head[1]===0x44 && head[2]===0x33)
+            tag = 10 + (((head[6]&0x7f)<<21) | ((head[7]&0x7f)<<14) | ((head[8]&0x7f)<<7) | (head[9]&0x7f));
+          const buf = new Uint8Array(await f.slice(tag, Math.min(f.size, tag + 65536)).arrayBuffer());
+          for(let i = 0; i + 4 <= buf.length; i++){
+            if(buf[i] !== 0xFF || (buf[i+1] & 0xE0) !== 0xE0) continue;
+            const ver = (buf[i+1] >> 3) & 3, layer = (buf[i+1] >> 1) & 3;
+            if(ver === 1 || layer !== 1) continue;
+            const brIdx = (buf[i+2] >> 4) & 15, srIdx = (buf[i+2] >> 2) & 3;
+            if(!brIdx || brIdx === 15 || srIdx === 3) continue;
+            const kbps = (ver === 3 ? BR1 : BR2)[brIdx];
+            const rate = SR[ver][srIdx];
+            const mono = ((buf[i+3] >> 6) & 3) === 3;
+            const xoff = i + 4 + (ver === 3 ? (mono ? 17 : 32) : (mono ? 9 : 17));
+            if(xoff + 12 <= buf.length){
+              const tagId = String.fromCharCode(buf[xoff], buf[xoff+1], buf[xoff+2], buf[xoff+3]);
+              if(tagId === 'Xing' || tagId === 'Info'){
+                const flags = (buf[xoff+4]<<24) | (buf[xoff+5]<<16) | (buf[xoff+6]<<8) | buf[xoff+7];
+                if(flags & 1){
+                  const frames = (buf[xoff+8]<<24) | (buf[xoff+9]<<16) | (buf[xoff+10]<<8) | buf[xoff+11];
+                  const spf = ver === 3 ? 1152 : 576;
+                  if(frames > 0 && rate > 0) return frames * spf / rate;
+                }
+              }
+            }
+            if(kbps > 0) return (f.size - tag) * 8 / (kbps * 1000);
+            return 0;
+          }
+        }catch(e){}
+        return 0;
+      }
+      async function wavDuration(f){
+        try{
+          const buf = new Uint8Array(await f.slice(0, Math.min(f.size, 1048576)).arrayBuffer());
+          const id4 = o => String.fromCharCode(buf[o], buf[o+1], buf[o+2], buf[o+3]);
+          if(id4(0) !== 'RIFF' || id4(8) !== 'WAVE') return 0;
+          let rate = 0, dataSize = 0, pos = 12;
+          const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+          while(pos + 8 <= buf.length){
+            const id = id4(pos), size = dv.getUint32(pos + 4, true);
+            if(id === 'fmt ') rate = dv.getUint32(pos + 16, true);
+            else if(id === 'data'){ dataSize = size; break; }
+            pos += 8 + size + (size % 2);
+          }
+          return rate > 0 && dataSize > 0 ? dataSize / rate : 0;
+        }catch(e){ return 0; }
+      }
+      async function flacDuration(f){
+        try{
+          const buf = new Uint8Array(await f.slice(0, 46).arrayBuffer());
+          if(!(buf[0]===0x66 && buf[1]===0x4C && buf[2]===0x61 && buf[3]===0x43)) return 0;
+          const rate = (buf[18]<<12) | (buf[19]<<4) | (buf[20]>>4);
+          const total = (buf[21] & 0x0F) * 4294967296 + ((buf[22]<<24) | (buf[23]<<16) | (buf[24]<<8) | buf[25]);
+          return rate > 0 && total > 0 ? total / rate : 0;
+        }catch(e){ return 0; }
+      }
+      async function oggDuration(f){
+        try{
+          const first = new Uint8Array(await f.slice(0, 4096).arrayBuffer());
+          let rate = 0;
+          const s1 = new TextDecoder('iso-8859-1').decode(first);
+          const vi = s1.indexOf('\x01vorbis');
+          if(vi >= 0){
+            const dv = new DataView(first.buffer, first.byteOffset, first.byteLength);
+            rate = dv.getUint32(vi + 11, true);
+          } else if(s1.indexOf('OpusHead') >= 0) rate = 48000;
+          if(!rate) return 0;
+          const tailSize = Math.min(f.size, 65536);
+          const tail = new Uint8Array(await f.slice(f.size - tailSize).arrayBuffer());
+          for(let i = tail.length - 14; i >= 0; i--){
+            if(tail[i]===0x4F && tail[i+1]===0x67 && tail[i+2]===0x67 && tail[i+3]===0x53){
+              const dv = new DataView(tail.buffer, tail.byteOffset, tail.byteLength);
+              const granule = Number(dv.getBigUint64(i + 6, true));
+              return granule > 0 ? granule / rate : 0;
+            }
+          }
+        }catch(e){}
+        return 0;
+      }
+      async function m4aDuration(f){
+        try{
+          const scan = async (buf) => {
+            const s = new TextDecoder('iso-8859-1').decode(buf);
+            const ix = s.indexOf('mvhd');
+            if(ix < 0) return 0;
+            const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+            const ver = buf[ix + 4];
+            if(ver === 1){
+              const ts = dv.getUint32(ix + 24, false);
+              const hi = dv.getUint32(ix + 28, false), lo = dv.getUint32(ix + 32, false);
+              const dur = hi * 4294967296 + lo;
+              return ts > 0 ? dur / ts : 0;
+            }
+            const ts = dv.getUint32(ix + 16, false);
+            const dur = dv.getUint32(ix + 20, false);
+            return ts > 0 ? dur / ts : 0;
+          };
+          const headBuf = new Uint8Array(await f.slice(0, Math.min(f.size, 524288)).arrayBuffer());
+          const d = await scan(headBuf);
+          if(d > 0) return d;
+          if(f.size > 524288){
+            const tailBuf = new Uint8Array(await f.slice(f.size - 524288).arrayBuffer());
+            return await scan(tailBuf);
+          }
+        }catch(e){}
+        return 0;
+      }
+      async function durationOf(f){
+        const n = f.name.toLowerCase();
+        try{
+          if(n.endsWith('.mp3')) return await mp3Duration(f);
+          if(n.endsWith('.wav')) return await wavDuration(f);
+          if(n.endsWith('.flac')) return await flacDuration(f);
+          if(n.endsWith('.ogg') || n.endsWith('.opus')) return await oggDuration(f);
+          if(n.endsWith('.m4a') || n.endsWith('.aac')) return await m4aDuration(f);
+        }catch(e){}
+        return 0;
+      }
+      async function extractColorsW(coverBlob){
+        try{
+          if(typeof createImageBitmap === 'undefined' || typeof OffscreenCanvas === 'undefined') return null;
+          const bmp = await createImageBitmap(coverBlob);
+          const c = new OffscreenCanvas(24, 24);
+          const ctx = c.getContext('2d');
+          ctx.drawImage(bmp, 0, 0, 24, 24);
+          const d = ctx.getImageData(0, 0, 24, 24).data;
+          let r=0,g=0,b=0,n=0, sr=0,sg=0,sb=0,sn=0;
+          for(let i=0;i<d.length;i+=4){
+            const R=d[i],G=d[i+1],B=d[i+2];
+            r+=R; g+=G; b+=B; n++;
+            const mx = Math.max(R,G,B), mn = Math.min(R,G,B);
+            if(mx-mn > 60 && mx > 60){ sr+=R; sg+=G; sb+=B; sn++; }
+          }
+          const avg = [Math.round(r/n), Math.round(g/n), Math.round(b/n)];
+          const sat = sn > 8 ? [Math.round(sr/sn), Math.round(sg/sn), Math.round(sb/sn)] : avg;
+          return { c1:'rgb('+sat[0]+','+sat[1]+','+sat[2]+')', c2:'rgb('+avg[0]+','+avg[1]+','+avg[2]+')' };
+        }catch(e){ return null; }
+      }
+      self.onmessage = async (ev) => {
+        const msg = ev.data || {};
+        if(msg.type !== 'start') return;
+        try{
+          await openDB();
+          const existing = new Map(msg.existing || []);
+          let added = 0, skipped = 0, relocated = 0;
+          const newIds = [];
+          const items = msg.items || [];
+          for(let i = 0; i < items.length; i++){
+            const f = items[i].file, rel = items[i].rel || '';
+            self.postMessage({ type:'progress', i: i + 1, total: items.length });
+            const key = f.name + '|' + f.size;
+            if(existing.has(key)){
+              skipped++;
+              const fo = folderNameOf(rel);
+              if(fo){
+                for(const et of existing.get(key)){
+                  if(!et.folder){
+                    try{
+                      const full = await getP('tracks', et.id);
+                      if(full && !full.folder){ full.folder = fo; await putP('tracks', full); relocated++; }
+                    }catch(e){}
+                    et.folder = fo;
+                  }
+                }
+              }
+              continue;
+            }
+            try{
+              const meta = await readID3(f);
+              const fb = fromFilename(f.name);
+              const t = {
+                id: uid(),
+                title: meta.title || fb.title,
+                artist: meta.artist || fb.artist,
+                album: meta.album || 'Álbum desconocido',
+                duration: 0,
+                rating: null,
+                stars: 0,
+                hasCover: !!meta.cover,
+                c1: null, c2: null,
+                fileName: f.name, size: f.size,
+                folder: folderNameOf(rel),
+                addedAt: Date.now() + i
+              };
+              if(meta.cover){
+                const cols = await extractColorsW(meta.cover);
+                if(cols){ t.c1 = cols.c1; t.c2 = cols.c2; }
+                await putP('covers', meta.cover, t.id);
+              }
+              t.duration = await durationOf(f);
+              await putP('files', f, t.id);
+              await putP('tracks', t);
+              if(!existing.has(key)) existing.set(key, []);
+              existing.get(key).push({ id: t.id, folder: t.folder });
+              newIds.push(t.id);
+              added++;
+              self.postMessage({ type:'track', track: t, cover: meta.cover || null });
+            }catch(e){ skipped++; }
+          }
+          self.postMessage({ type:'done', added, skipped, relocated, newIds });
+        }catch(e){
+          self.postMessage({ type:'error', message: String((e && e.message) || e) });
+        }
+      };
+    }
+    let importWorkerUrl = null;
+    function getImportWorker(){
+      if(!importWorkerUrl)
+        importWorkerUrl = URL.createObjectURL(new Blob(['(' + importWorkerMain.toString() + ')()'], { type:'text/javascript' }));
+      return new Worker(importWorkerUrl);
+    }
+    async function importFilesWorker(fileList, pathOf){
+      const files = Array.from(fileList || []).filter(isAudioFile);
+      if(!files.length){ toast('No encontré archivos de audio ahí.'); return; }
+      importRunning = true; importWakeLockAcquire();
+      let worker = null;
+      try{
+        try{
+          const rowsNow = await dbGetAll('tracks');
+          if(Array.isArray(rowsNow)) rowsNow.forEach(t => { if(t && t.id && !state.tracks.has(t.id)) state.tracks.set(t.id, t); });
+        }catch(e){}
+        const existingByKey = new Map();
+        Array.from(state.tracks.values()).forEach(t => {
+          const k = t.fileName + '|' + t.size;
+          if(!existingByKey.has(k)) existingByKey.set(k, []);
+          existingByKey.get(k).push({ id: t.id, folder: trackFolder(t) });
+        });
+        const relOf = f => (pathOf ? (pathOf(f) || '') : '') || f.webkitRelativePath || '';
+        const items = files.map(f => ({ file: f, rel: relOf(f) }));
+        const result = await new Promise((resolve, reject) => {
+          worker = getImportWorker();
+          worker.onmessage = (ev) => {
+            const m = ev.data || {};
+            if(m.type === 'progress') toast('Agregando tu música… ' + m.i + ' de ' + m.total, 1200);
+            else if(m.type === 'track'){
+              state.tracks.set(m.track.id, m.track);
+              if(m.cover) state.coverUrls.set(m.track.id, URL.createObjectURL(m.cover));
+            }
+            else if(m.type === 'done') resolve(m);
+            else if(m.type === 'error') reject(new Error(m.message || 'worker'));
+          };
+          worker.onerror = (e) => reject(new Error('worker error'));
+          worker.postMessage({ type:'start', items, existing: Array.from(existingByKey.entries()) });
+        });
+        await finishImport(result.added, result.skipped, result.relocated, result.newIds);
+      }finally{
+        if(worker) try{ worker.terminate(); }catch(e){}
+        importRunning = false; importWakeLockRelease();
+      }
+    }
     async function importFiles(fileList, pathOf){
+      if(window.Worker){
+        try{ await importFilesWorker(fileList, pathOf); return; }
+        catch(e){ /* si el worker falla, se sigue con la ruta clásica: lo ya guardado se omite como repetido */ }
+      }
+      return importFilesLegacy(fileList, pathOf);
+    }
+
+    async function importFilesLegacy(fileList, pathOf){
       const files = Array.from(fileList || []).filter(isAudioFile);
       if(!files.length){ toast('No encontré archivos de audio ahí.'); return; }
       importRunning = true; importWakeLockAcquire();
@@ -3347,6 +3740,11 @@
           added++;
         }catch(e){ skipped++; }
       }
+      await finishImport(added, skipped, relocated, newIds);
+      importRunning = false; importWakeLockRelease();
+    }
+
+    async function finishImport(added, skipped, relocated, newIds){
       // v4.33 · La restauración de calificaciones al importar se
       // ESPERA completa y trabaja con el mapa FRESCO, no con el de
       // memoria: hasta la v4.32 la aplicación se lanzaba sin esperar
@@ -3412,7 +3810,6 @@
         lastImportUndo = importHits.slice();
         showImportRatingReport(added, importHits);
       }
-      importRunning = false; importWakeLockRelease();
     }
 
     /* v4.36 · Informe de importación y su deshacer: cuántas de las
@@ -5229,7 +5626,7 @@
        quita nada y el deshacer sigue pendiente. El deshacer en
        sí, los datos, las estrellas y la sincronización no
        cambian, y se conserva todo lo de la v4.42–v4.51. */
-    const APP_VERSION = '4.94';
+    const APP_VERSION = '4.95';
     const versionTagEl = document.getElementById('versionTag');
     if(versionTagEl) versionTagEl.textContent = 'v' + APP_VERSION;
     /* ============ La portada vuela (v2.0): elemento compartido ============ */
